@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use gpui_shell::{HostError, HostValue};
+use herdr_shell::{HostError, HostValue};
 
 /// One look at a machine: monotonic CPU ticks (their unit is the machine's
 /// business) and memory in bytes.

@@ -3,6 +3,50 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
 import { spaces, panes, focused, exec, readDir, readTextFile, watchDirs, watchChanges, unwatch, theme, settings, run, window, notify, props, home, openOverlay, closeOverlay } from "herdr";
 
+// The panels share data in one VM, but their host tasks belong to separate copies.
+const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
+
+async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, cx, current) {
+  const repo = JSON.stringify([on, root]), now = Date.now();
+  for (const [key, scan] of scans) {
+    if (scan.pollAt <= now || (!scan.pollAt && scan.task.is_done())) scans.delete(key);
+  }
+  while (current()) {
+    let scan = scans.get(repo);
+    const pending = scan && !scan.pollAt && !scan.task.is_done();
+    const reusable = scan?.status?.code === 0 && Date.now() < scan.pollAt
+      && (scan.started >= after || (!urgent && Date.now() < scan.watchAt));
+    if (!reusable && (!pending || (visiting && scan.started !== undefined && scan.started < after))) {
+      if (!allowInactive && window()?.active === false) return null;
+      const next = {};
+      next.task = cx.spawn(async cx => {
+        await cx.sleep(25); // Let both listeners for a watch batch join before starting Git.
+        if (!allowInactive && window()?.active === false) return;
+        next.started = Date.now();
+        try {
+          next.status = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"], { cwd: root, on });
+        } catch (error) {
+          next.error = error;
+        } finally {
+          const finished = Date.now(), duration = finished - next.started;
+          const delay = duration < 500 ? 0 : Math.min(60000, 5 * duration);
+          next.watchAt = finished + delay;
+          next.pollAt = finished + Math.max(10000, delay);
+          if (next.status?.code !== 0 && scans.get(repo) === next) scans.delete(repo);
+        }
+      });
+      scans.set(repo, next);
+      scan = next;
+    }
+    // Resume through our own host task, so another copy's close cannot cancel our follow-up work.
+    while (current() && !scan.pollAt && !scan.task.is_done()) await cx.sleep(50);
+    if (!current()) return null;
+    if (!scan.pollAt) continue; // The scanning copy closed or reloaded.
+    return scan;
+  }
+  return null;
+}
+
 function location() {
   const space = spaces().find(s => s.active), f = focused();
   const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
@@ -75,7 +119,7 @@ export default class Files extends View {
     // A tab of its own (`tab.new { mod: "files", props: { file, on } }`): one
     // file, full width. The panel is the browser. `props()` is the live copy
     // the shell keeps for this instance; the argument is only for `cx.new`.
-    const p = props();
+    const p = typeof props === "function" ? props() : null;
     // A row's menu: this same mod as a pointer popup, so its item runs here and
     // doesn't depend on the panel still being open (the agents sort menu does
     // the same). `menu` is neither a file tab nor the browser.
@@ -90,19 +134,36 @@ export default class Files extends View {
     if (this.viewer) { this.loadViewer(cx); return; }
     this.saved = new Map();
     this.hinted = new Set();
-    this.entries = new Map(); this.folders = new Set(); this.marks = {}; this.marksToken = 0;
+    this.entries = new Map(); this.folders = new Set(); this.marks = {};
     // What changed since the last paint, and the set the app watches for this copy.
-    this.dirty = new Set(); this.all = false; this.marksDirty = false; this.reading = false;
-    this.watched = false; this.watchStarted = false; this.wasActive = true;
+    this.dirty = new Set(); this.all = false; this.reading = false; this.marksLoading = false;
+    this.watched = false; this.watchStarted = false; this.windowActive = true;
     this.id = `files:${++WATCHED}`;
     this.refresh(cx);
-    // A remote machine can't be watched, and an OS watcher can refuse a network
-    // drive: a slow look while the panel is on screen keeps those live.
-    cx.timer.every(5000, cx => {
-      if (!(window()?.active ?? true) || !this.root) return;
-      if (!this.on && !this.watchStarted) this.watch(cx);
-      if (this.on || !this.watched) this.pump(cx, true);
-    });
+    cx.timer.every(500, cx => this.refreshIfDue(cx));
+  }
+
+  refreshIfDue(cx) {
+    const active = window()?.active !== false, context = this.context;
+    const refocused = active && this.windowActive === false;
+    this.windowActive = active;
+    if (!context) return;
+    if (refocused) {
+      this.all = true;
+      if (context.dirtyAt || !this.watched) context.catchUp = true;
+    }
+    if (!active || !this.root) return;
+    if (!this.on && !this.watchStarted) this.watch(cx);
+    const now = Date.now();
+    if ((this.on || !this.watched) && now >= (context.dirPollAt ?? 0)) {
+      this.pump(cx, true);
+    } else if (this.all || this.dirty.size) {
+      this.pump(cx);
+    }
+    if (!this.reading && !this.marksLoading
+      && (context.catchUp || (context.dirtyAt && now >= context.watchAt) || now >= context.pollAt)) {
+      this.loadMarks(context, cx, { visiting: false });
+    }
   }
 
   async loadViewer(cx) {
@@ -150,13 +211,16 @@ export default class Files extends View {
       try {
         await this.gitOf(context);            // the git dir belongs in the set too
         if (this.context !== context) return;
-        // Nothing to watch here: the 5-second timer reads the folders instead.
+        // Nothing to watch here: the timer reads the folders instead.
         if (!this.syncWatch()) { this.watchStarted = false; return; }
         for (;;) {
           const changed = await watchChanges(this.id);
           if (this.context !== context) return;
           this.changed(changed);
-          if (window()?.active ?? true) cx.notify();
+          if (window()?.active !== false) {
+            this.refreshIfDue(cx);
+            cx.notify();
+          }
         }
       } catch { if (this.context === context) { this.watched = false; this.watchStarted = false; } }
     });
@@ -166,15 +230,17 @@ export default class Files extends View {
   // or the git dir's (marks, not rows).
   changed(dirs) {
     const root = plain(this.full("")).replace(/\/+$/, ""), git = plain(this.git?.git);
+    let touched = false;
     for (const dir of dirs) {
       const p = plain(dir).replace(/\/+$/, "");
-      if (git && p === git) { this.marksDirty = true; continue; }
-      if (p === root) { this.dirty.add(""); continue; }
+      if (git && p === git) { touched = true; continue; }
+      if (p === root) { this.dirty.add(""); touched = true; continue; }
       if (p.startsWith(root + "/")) {
         const folder = p.slice(root.length + 1);
-        if (this.folders.has(folder)) this.dirty.add(folder);
+        if (this.folders.has(folder)) { this.dirty.add(folder); touched = true; }
       }
     }
+    if (touched && this.context) this.context.dirtyAt = Date.now() + 1;
   }
 
   // Reads what changed (or everything, on a first look or a return to the window),
@@ -182,11 +248,13 @@ export default class Files extends View {
   pump(cx, all = false) {
     if (!this.root || this.reading) return;
     const whole = all || this.all;
-    if (!whole && !this.dirty.size && !this.marksDirty) return;
-    const context = this.context, marks = whole || this.marksDirty;
-    const dirs = whole ? ["", ...this.folders] : [...this.dirty].filter(dir => this.folders.has(dir));
-    this.all = false; this.dirty.clear(); this.marksDirty = false;
-    if (!dirs.length && !marks) return;
+    if (!whole && !this.dirty.size) return;
+    const context = this.context;
+    const dirs = whole ? ["", ...this.folders] : [...this.dirty].filter(dir => dir === "" || this.folders.has(dir));
+    this.all = false; this.dirty.clear();
+    if (!dirs.length) return;
+    const dirtyAtListing = context.dirtyAt;
+    if (this.on || !this.watched) context.dirPollAt = Date.now() + 5000;
     this.reading = true;
     cx.spawn(async cx => {
       try { await Promise.all(dirs.map(dir => this.loadFolder(dir, context))); }
@@ -196,7 +264,12 @@ export default class Files extends View {
           this.reading = false;
           this.syncWatch();                   // the open folders may have moved
           cx.notify();
-          if (marks) this.marksSoon(context, cx);
+          const now = Date.now();
+          if (context.lastStatus === undefined) {
+            this.loadMarks(context, cx, { visiting: true, dirtyAtListing });
+          } else if (context.catchUp || (context.dirtyAt && now >= context.watchAt) || now >= context.pollAt) {
+            this.loadMarks(context, cx, { visiting: false, dirtyAtListing });
+          }
         }
       }
     });
@@ -211,7 +284,8 @@ export default class Files extends View {
       this.gitPromise = exec("git", ["rev-parse", "--absolute-git-dir", "--show-toplevel"], { cwd, on })
         .catch(() => null)
         .then(r => {
-          const [git = null, top = null] = r?.code === 0 ? r.stdout.trim().split(/\r?\n/) : [];
+          const lines = r?.code === 0 ? r.stdout.trim().split(/\r?\n/).filter(Boolean) : [];
+          const [git = null, top = null] = lines.length > 1 ? lines : [null, lines[0] ?? null];
           return { id, git, top };
         });
     }
@@ -223,31 +297,52 @@ export default class Files extends View {
     });
   }
 
-  // git is the costly part: one run after a burst, and none while the window is
-  // behind another one — the next paint catches up.
-  marksSoon(context, cx) {
-    const token = this.marksToken = this.marksToken + 1;
-    cx.timer.after(400, cx => {
-      if (token !== this.marksToken || !this.current(context)) return;
-      if (!(window()?.active ?? true)) { this.marksDirty = true; return; }
-      this.loadMarks(context, cx).catch(() => { /* the next change tries again */ });
-    });
-  }
-
-  async loadMarks(context, cx) {
-    const { top } = await this.gitOf(context);
-    const marks = {};
-    if (top) {
-      // Writes nothing under .git (index lock, fsmonitor cookie): its watch would fire again.
-      const status = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"], { cwd: top, on: context.on }).catch(() => null);
-      if (status?.code === 0) for (const entry of status.stdout.split("\0").filter(Boolean).slice(0, TOTAL)) {
-        const xy = entry.slice(0, 2);
-        marks[slashed(`${top}/${entry.slice(3)}`)] = xy === "??" || xy.includes("A") ? "A" : xy.includes("U") ? "U" : xy.includes("D") ? "D" : "M";
+  loadMarks(context, cx, { visiting = false, dirtyAtListing = context.dirtyAt } = {}) {
+    if (this.marksLoading) return;
+    const now = Date.now();
+    const request = {
+      after: visiting ? now + 1 : context.dirtyAt || (context.lastStatus ?? -1) + 1,
+      visiting,
+      urgent: visiting || context.catchUp,
+      allowInactive: visiting,
+    };
+    context.catchUp = false;
+    context.pollAt = context.watchAt = now + 10000;
+    this.marksLoading = true;
+    cx.spawn(async cx => {
+      try {
+        const { top } = await this.gitOf(context);
+        if (!this.current(context)) return;
+        const marks = {};
+        let covered = dirtyAtListing;
+        if (top) {
+          const scan = await repoStatus(top, context.on, request, cx, () => this.context === context);
+          if (!scan || !this.current(context)) return;
+          const { status, started, pollAt, watchAt } = scan;
+          context.lastStatus = started;
+          context.pollAt = pollAt;
+          context.watchAt = watchAt;
+          covered = Math.min(dirtyAtListing, started);
+          if (request.urgent && request.after > started) context.catchUp = true;
+          if (status?.code === 0) for (const entry of status.stdout.split("\0").filter(Boolean).slice(0, TOTAL)) {
+            const xy = entry.slice(0, 2);
+            marks[slashed(`${top}/${entry.slice(3)}`)] = xy === "??" || xy.includes("A") ? "A" : xy.includes("U") ? "U" : xy.includes("D") ? "D" : "M";
+          }
+        } else {
+          context.lastStatus = Date.now();
+          context.watchAt = Date.now();
+        }
+        if (!this.current(context)) return;
+        if (context.dirtyAt <= covered) context.dirtyAt = 0;
+        this.marks = marks;
+      } catch { /* the next change tries again */ }
+      finally {
+        if (this.context === context) {
+          this.marksLoading = false;
+          cx.notify();
+        }
       }
-    }
-    if (!this.current(context)) return;
-    this.marks = marks;
-    cx.notify();
+    });
   }
 
   current(context) {
@@ -279,14 +374,20 @@ export default class Files extends View {
         this.id = `files:${++WATCHED}`;
       }
       const saved = this.saved.get(next);
-      this.context = { key: next, cwd, on }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
-      this.marks = {}; this.marksToken = 0; this.git = null; this.gitPromise = null; this.show(null);
-      this.dirty = new Set(); this.all = false; this.marksDirty = false; this.reading = false;
+      this.context = { key: next, cwd, on, dirtyAt: 0, pollAt: 0, watchAt: 0, dirPollAt: 0 };
+      this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
+      this.marks = {}; this.git = null; this.gitPromise = null; this.show(null);
+      this.dirty = new Set(); this.all = false; this.reading = false; this.marksLoading = false;
       this.watched = false; this.watchStarted = false;
       this.error = null; this.limited = false;
       if (saved?.file) this.show(saved.file, cx);
     }
-    if (!cwd) return;
+    if (!cwd) {
+      this.context.catchUp = false;
+      this.context.dirtyAt = 0;
+      this.context.pollAt = Date.now() + 10000;
+      return;
+    }
     this.pump(cx, true);                      // the first look reads everything
     this.watch(cx);
   }
@@ -356,7 +457,6 @@ export default class Files extends View {
         const t = theme(), ext = path.includes(".") ? path.split(".").pop() : "txt";
         this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: true,
           value: text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text,
-          font_family: settings().font_family, font_size: settings().font_size,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
       } catch { if (this.file === path && this.current(context)) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
       finally { cx.notify(); }
@@ -438,6 +538,7 @@ export default class Files extends View {
 
   render(cx) {
     const t = theme();
+    const font = this.code ? settings() : null;
     if (this.menuItems) return this.menuView();
     if (this.viewer) {
       const name = this.viewer.file.split(/[\\/]/).pop();
@@ -445,16 +546,10 @@ export default class Files extends View {
         .child(h_flex().h(32).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
           .child(div().font_semibold().child(name))
           .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(this.viewer.file)))
-        .child(this.code ? Editor.new(this.code).flex_1().min_h(0) : div().p(12).text_color(t.dim).child(this.error || "Loading file…"));
+        .child(this.code ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0) : div().p(12).text_color(t.dim).child(this.error || "Loading file…"));
     }
     if (key() !== this.context?.key) this.refresh(cx);
-    const active = window()?.active ?? true;
-    if (active !== this.wasActive) {
-      this.wasActive = active;
-      // Back in front: one full read, in case changes landed while nothing looked.
-      if (active) this.all = true;
-    }
-    if (active) this.pump(cx);
+    else this.refreshIfDue(cx);
     return v_flex().id("files").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
         .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
@@ -463,6 +558,8 @@ export default class Files extends View {
       .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.reading ? "Loading files…" : this.root ? "No files" : "No folder"))))
         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
-      .when(Boolean(this.file), el => el.child(this.code ? Editor.new(this.code).flex_1().min_h(0) : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
+      .when(Boolean(this.file), el => el.child(this.code
+        ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
+        : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
   }
 }
