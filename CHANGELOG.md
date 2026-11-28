@@ -1,5 +1,40 @@
 # Herdr changelog
 
+## [0.1.25] - 2026-11-28
+<!-- spotlight -->
+
+### New
+- **Shift+click extends a terminal selection,** like in other terminals. (#1409, thanks @nathankim0)
+- **Fade the panes you're not in.** A layout sets how much with `veil` on its pane frame. (#701, thanks @jaklimoff)
+- **Bold text can have its own weight:** `font_weight_bold` in settings.json or a layout. (#1186, thanks @Rinai-R)
+- **Resize and name your panes.** Add `pane.resize` to keys.json (for example on Ctrl+Alt+arrows), and rename panes from the pane menu or with `pane.rename`. (#1087, #1086, #1160, thanks @darkwebber and @abhijit-s)
+- **Jump to an agent by its place in the list** with `agent.select`. (#1176, thanks @martintrifunov)
+- **Send keys and inspect terminal text from mods and bindings:** `terminal.send_key` sends a key in keys.json syntax, `terminal.select` takes an exact `to` endpoint, `terminalRows` reads rows from an attached terminal view, and `AgentInfo.since` exposes when an agent's state last changed.
+- Agents read your own notes in `AGENTS.local.md` in your Herdr folder, and Herdr never overwrites that file. (#1090, thanks @darkwebber)
+- For mod authors, a lot more to build with:
+  - Add entries to the command palette. (#1354, thanks @Mharlin)
+  - Open the system file picker with `pickFiles`. (#1385, thanks @Srv-02)
+  - Read and highlight what someone selects in a text view, and pause work while the window is hidden. (#1265, #1320, thanks @bkegley and @melnychuk)
+  - Read where a list is scrolled, follow a drag outside its element, and handle the mouse's back and forward buttons. (#971, #523, #1142, thanks @jaklimoff, @bborn and @davonium)
+  - Editors: switch soft wrap, set the tab width, color Markdown, and give back focus with `blur()`. (#1077, #1256, #1316, #1257, thanks @JinJieBeWater, @chasereyn and @Ituking)
+  - Show HTML inside Markdown as plain text, get line and column for clicked file links, and color dividers on hover. (#1073, #1237, #1041, thanks @aetoskevin, @barnuri and @jlopezlira)
+
+### Fixed
+- **Files and Changes use far less CPU on big repositories.** They share one git scan, slow down when scans are expensive, and stop while the window isn't focused; open Files previews and tabs also pick up live font changes.
+- **Agent tabs opened from + follow the running program** and show the shell again after it exits. (#1447)
+- **Closing a tab no longer ends agents started with `--outlive-parent`,** or the spaces showing them.
+- **Remove worktree stops the space's programs before it deletes the folder,** refuses a main checkout and tells you when a worktree is locked. (#1430)
+- **The Files panel opens files on remote Windows machines again,** and bounds remote file preview reads safely.
+- **Starting Herdr from a terminal with `herdr-app &` no longer freezes it.** (#1291, #1295, thanks @archit15singh)
+- **Kitty graphics render at their placement offsets** and honor stacking order around cell backgrounds.
+- On WSL and other desktops without a primary selection, middle-click pastes the clipboard again.
+- The terminal find bar keeps match counts on a single line without wrapping.
+- A zoomed tab unzooms when it's back to one pane. (#1424, thanks @jaklimoff)
+- Ctrl/Cmd-clicking a file link with a line range or a `#L` anchor opens the file. (#1422, thanks @Ituking)
+- A space name that starts with an emoji shows the whole emoji as its avatar, skin tones and flags included. (#1394, thanks @Srv-02)
+- In the agents list, names keep emoji sequences at the start and the rail marks the agent you're on; the status bar says "1 agent", and Split down has its own icon. (#1141, #969, #982, #996, thanks @eatnows, @jaklimoff, @henrik and @nhat251)
+- Agents start and show up under shells like nushell, NixOS wrappers stay first on PATH, and removed the built-in Swival, Empryo and BoldCreate entries reverted upstream. (#240, #686, thanks @gek0v)
+
 ## [0.1.24] - 2026-11-21
 <!-- spotlight -->
 
