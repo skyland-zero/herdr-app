@@ -52,12 +52,6 @@ const KITCHEN_SINK_ALLOWLIST = new Map<string, string>([
   ["fs/promises::mkdir", "touches the filesystem; covered by herdr-shell fs tests"],
   ["fs/promises::Dirent.name", "readdir({ withFileTypes: true }) entry; covered by herdr-shell fs tests"],
   ["fs/promises::Dirent.isDirectory", "readdir({ withFileTypes: true }) entry; covered by herdr-shell fs tests"],
-  // Live machine and folder data needs a real host: the fixture runs headless.
-  ["herdr::hostStats", "reads live CPU and memory; the headless fixture has no machine to read"],
-  ["herdr::readDir", "touches the filesystem; covered by mod_files list tests"],
-  ["herdr::watchDirs", "starts an OS folder watch; covered by src/files.rs watch tests"],
-  ["herdr::watchChanges", "waits on an OS folder watch; covered by src/files.rs watch tests"],
-  ["herdr::unwatch", "releases an OS folder watch; covered by src/files.rs watch tests"],
 ]);
 
 describe("mod API lock (Gate 2: TypeScript compiler assignability)", () => {

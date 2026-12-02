@@ -348,6 +348,8 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         "openOverlay",
         "closeOverlay",
         "notify",
+        "watchDirs",
+        "unwatch",
     ] {
         let state = state.clone();
         let key = name.to_owned();
@@ -364,8 +366,11 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
     let async_replies: Vec<(&str, Value)> = vec![
         ("exec", json!({ "code": 0, "stdout": "ok\n", "stderr": "" })),
         ("hc", json!({ "code": 0, "stdout": "0.1.22\n", "stderr": "" })),
+        ("hostStats", json!({ "cpu": 0.25, "mem": 0.5, "memTotal": 34359738368u64, "cores": 8, "age": 0, "error": null })),
         ("readTextFile", json!("{}")),
+        ("readDir", json!([])),
         ("writeTextFile", Value::Null),
+        ("watchChanges", json!([])),
         ("knownAgents", json!([])),
         ("pickFolder", Value::Null),
         ("pickFiles", Value::Null),

@@ -98,7 +98,9 @@ import {
   home,
   appHome,
   checking,
+  hostStats,
   readTextFile,
+  readDir,
   writeTextFile,
   knownAgents,
   pickFolder,
@@ -143,6 +145,9 @@ import {
   setShared,
   nextCommand,
   watchFolder,
+  watchDirs,
+  watchChanges,
+  unwatch,
 } from "herdr";
 
 class ChildCard extends View {
@@ -484,8 +489,13 @@ export default class KitchenSink extends View {
       await acx.sleep(1);
       await exec("echo", ["ok"], { cwd: "/fixture/project", timeout: 5000 });
       await hc(["version"]);
+      await hostStats();
       await readTextFile("/fixture/app/settings.json");
+      await readDir("/fixture/project");
       await writeTextFile("/fixture/app/ks.txt", "ok", null);
+      watchDirs("kitchen-sink", ["/fixture/project"]);
+      await watchChanges("kitchen-sink");
+      unwatch("kitchen-sink");
       await knownAgents();
       await pickFolder({ prompt: "Pick" });
       await pickFiles({ prompt: "Pick", multiple: true });
