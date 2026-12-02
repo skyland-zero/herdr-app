@@ -27,7 +27,7 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
   let now = 1;
   const sleepers: { at: number, wake: () => void }[] = [];
   const watches = new Set<(paths: string[]) => void>();
-  const define = (source: string) => new Function("View", "InputState", "spaces", "panes", "focused", "exec", "readDir", "readTextFile", "watchFolder", "watchDirs", "watchChanges", "unwatch", "props", "window", "globalThis", "Date",
+  const define = (source: string) => new Function("View", "InputState", "spaces", "panes", "focused", "exec", "readDir", "readTextFile", "watchFolder", "watchDirs", "watchChanges", "unwatch", "props", "settings", "window", "globalThis", "Date",
     source.replace(/^import .*;\n/gm, "").replace("export default class", "return class"))(
     class {},
     { new: () => ({ on() {}, value: () => "", set_value() {} }) },
@@ -64,6 +64,7 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
     }),
     () => {},
     () => null,
+    () => ({}),
     () => ({ active: at.active }), vm, { now: () => now },
   );
   const Changes = define(source), view = new Changes();

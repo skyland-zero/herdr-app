@@ -54,6 +54,7 @@ function location() {
   return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
 }
 const key = () => JSON.stringify(location());
+const under = (root, path) => `${root.endsWith("/") ? root : root + "/"}${path}`;
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const PER_FOLDER = 500, TOTAL = 5000;
 // A click on one of these hands it to Obsidian when a vault holds it.
@@ -352,7 +353,7 @@ export default class Files extends View {
   async loadFolder(path, context) {
     const { on, cwd: root } = context;
     let entries;
-    try { entries = await directory(path ? `${root}/${path}` : root, on); }
+    try { entries = await directory(path ? under(root, path) : root, on); }
     catch (e) {
       // A folder that went away loses its row; the panel's own folder is the error.
       if (!path) throw e;
@@ -450,7 +451,7 @@ export default class Files extends View {
     const context = this.context, root = this.root, on = this.on;
     cx.spawn(async cx => {
       try {
-        const text = await readTextFile(`${root}/${path}`, { on });
+        const text = await readTextFile(under(root, path), { on });
         if (this.file !== path || !this.current(context)) return;
         if (text === null) { this.fileError = "This file is no longer available"; return; }
         if (text.includes("\0")) { this.fileError = "Binary file · no text preview"; return; }
@@ -466,7 +467,7 @@ export default class Files extends View {
   // The absolute path of a row, in the separators its machine uses: this one's
   // (Windows paths have `\`) or a remote machine's (`/`).
   full(path) {
-    if (this.on || window()?.platform !== "windows") return `${this.root.replace(/\/+$/, "")}/${path}`;
+    if (this.on || settings()?.wsl || window()?.platform !== "windows") return `${this.root.replace(/\/+$/, "")}/${path}`;
     const root = this.root.replaceAll("/", "\\").replace(/\\+$/, "");
     return `${root}\\${path.replaceAll("/", "\\")}`;
   }
@@ -550,11 +551,15 @@ export default class Files extends View {
     }
     if (key() !== this.context?.key) this.refresh(cx);
     else this.refreshIfDue(cx);
-    return v_flex().id("files").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
-      .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
+    const bare = props()?.bare === true;
+    return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+      .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
+      .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
+        .when(bare, el => el.text_size(12.5))
+        .when(!bare, el => el.border_b(1).border_color(t.border))
         .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
-        .child(div().font_semibold().child("Files"))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
+        .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
       .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.reading ? "Loading files…" : this.root ? "No files" : "No folder"))))
         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
