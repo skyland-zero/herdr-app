@@ -1,5 +1,29 @@
 # Herdr changelog
 
+## [0.1.26] - 2026-12-02
+<!-- spotlight -->
+
+### New
+- **A new default layout.** "Herdr" keeps spaces, agents and their helpers in one sidebar; tabs, Files and Changes share the top of the work area, and pane headers show the folder's git branch. There is no status row.
+- **Layout options live in Settings > Look.** The default layout offers Pane gaps (off, 4, 8 or 12), what the sidebar button does, space marks as dots or letters, and whether helpers start folded; choices are saved per layout. Layout authors can declare options in JSON and change nodes by id, and mods read them with `layoutOptions()`.
+- **Choose a WSL distro as This computer** on Windows. Settings → Machines lists installed distros; Restart moves herdr-core and the terminals into it while the app and its folder stay on Windows. Setup can install `hc` in the distro or continue without WSL, and switching environments releases the distro. (#872)
+- **Bare Files and Changes panels.** A layout block sets `"bare": true` in `content.props` to drop the panel's frame and background and keep a 32 pt header.
+- **Rounded pane frames and layout containers**, with `corners` on rows, columns and stacks. A single pane can hide its focus line.
+- **Space letter marks:** spaces can show a colored square with their first letter or leading emoji instead of a dot, readable in the sidebar rail too.
+- **Helper folds are remembered** across restarts, layouts can start helpers folded, and a helper that needs you always shows.
+- **Settings are grouped into cards:** theme, size and fonts, Files, and the layout's own options.
+- Pane header mods can match text to a program's background with `panes()[i].program_background`, including the pane's veil.
+
+### Fixed
+- **Tooltips close when you press the mouse.**
+- **Narrow windows keep the tab and window controls visible.**
+- **Dim text is easier to read in light themes.**
+- **Saved layouts survive startup**, and automatic layout adoption stays consistent across screens.
+- **Program backgrounds fill the space around pane borders** and reach pane headers; full-screen backgrounds extend into square panes, and short highlights stay out of terminal padding.
+- **Typing is more reliable:** dead keys and IME composition work on Linux and Windows, tabs and Shift+Enter work in text fields, Ctrl+Delete deletes the next word, and double and triple click extend selections correctly.
+- Wayland keeps middle-click paste when there is no primary selection, X11 keeps its input context across focus changes, and Linux reads the desktop's light or dark preference at startup.
+- Shortcut labels use the same names everywhere, and a window with no space now says how to make one instead of only "No space open".
+
 ## [0.1.25] - 2026-11-28
 <!-- spotlight -->
 

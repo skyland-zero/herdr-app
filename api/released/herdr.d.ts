@@ -16,6 +16,23 @@ export function exec(command: string, args?: string[], options?: { cwd?: string;
 /** Runs `hc` (herdr-core) with the given arguments. Add "--json" for machine output. */
 export function hc(args: string[]): Promise<ExecResult>;
 
+/** CPU and memory. `cpu` and `mem` are fractions of the whole machine (0–1), or
+ *  null while there is nothing to say yet: the first ask has no `cpu` (it needs two
+ *  looks), and a machine that cannot be read has the `error` instead.
+ *  Cached: a call within about a second (here) or a few seconds (a machine away)
+ *  answers with the numbers already had and starts nothing, so calling it on a
+ *  timer is cheap. `on`: that machine (a space's `machine`). `age`: milliseconds
+ *  since those numbers were read. */
+export interface HostStats {
+  cpu: number | null;
+  mem: number | null;
+  memTotal: number | null;
+  cores: number | null;
+  age: number | null;
+  error: string | null;
+}
+export function hostStats(options?: { on?: string | null }): Promise<HostStats>;
+
 /** The user's home directory. */
 export function home(): string;
 /** The app's folder (`~/.config/herdr-app`, or `$HERDR_APP_HOME`): settings.json, keys.json, layouts/. */
@@ -27,6 +44,15 @@ export function checking(): boolean;
 /** Reads UTF-8 text (up to 1 MiB), or null if absent. Runs off the UI thread.
  *  `on`: from that machine (a space's `machine`). */
 export function readTextFile(path: string, options?: { on?: string | null }): Promise<string | null>;
+/** One row of a folder: its name, and whether it is a folder. A link to a
+ *  folder counts as a folder when it resolves; a dangling one does not. */
+export interface DirEntry {
+  name: string;
+  dir: boolean;
+}
+/** Lists a folder, sorted by name (at most 501 rows on another machine). Runs off
+ *  the UI thread. `on`: from that machine (a space's `machine`). */
+export function readDir(path: string, options?: { on?: string | null }): Promise<DirEntry[]>;
 /** Writes UTF-8 text only if it still matches expected (null creates a new file).
  * Rejects on a stale snapshot; existing files are replaced atomically. */
 export function writeTextFile(path: string, text: string, expected: string | null): Promise<null>;
@@ -77,6 +103,9 @@ export function playSound(sound: string): null;
  *   terminal.park {terminal} (its pane goes, it keeps running; the menu's "Send back"),
  *   terminal.peek {terminal} (peek over the tab, with keep-as-tab and close),
  *   terminal.show {terminal?, pane?} (shown in the pane for now, in place of its own), terminal.copy, terminal.paste,
+ *   path.drag {paths, label?, at?, on?} (a mod was pressed on these paths: the app follows the pointer and
+ *     types them, quoted, into the terminal a release lands on; Esc cancels; a terminal on another machine
+ *     gets them copied there first, and `on` is the machine the paths live on),
  *   terminal.send_key {keys: string, terminal?} (one key in keys.json syntax, default: focused terminal, encoded in its current keyboard mode).
  *   terminal.select {terminal?, at?: {row, col} | "cursor", to?: {row, col}, mode?: "cell" | "word" | "line"} (replaces the selection; defaults to cursor and cell).
  *     With to, the view follows the exact moving end. Line mode with to covers whole screen rows,
@@ -301,12 +330,21 @@ export interface TerminalSelectionState {
  *  terminal commands (including a shown replacement or peek). Live. */
 export function focused(): ({ space: string; tab: string; pane: string | null; terminal: string | null; shown: string | null; agent: string | null; cwd: string | null } & TerminalSelectionState) | null;
 
-/** The shown layout (layouts/<name>.json). Its name is shared("layout").
+/** The layout as written with saved clicks. Option sets affect the window, not this tree.
+ *  Its name is shared("layout").
  *  Root `terminal_menu?: string` chooses a terminal right-click menu mod (default: "menu").
  *  Unknown names warn and fall back to "menu". This replaces the menu, not its items.
  *  Opens a pointer popup with mod.json overlay width/height (default 220×260).
- *  Root `link_handlers?: string[]` selects terminal link mods in order. */
+ *  Root `link_handlers?: string[]` selects terminal link mods in order.
+ *  Root `options` declares options for Settings > Look in file order.
+ *  A tab block's `content.pane.corners` takes `{ radii: [number, number, number, number], outside: string }`.
+ *  The outside color must match the tab block's opaque solid background. */
 export function layout(): unknown;
+
+/** The active layout's declared defaults with valid choices from settings.json
+ *  applied. Only declared keys of supported kinds are returned.
+ *  Live, without reloading the mod. */
+export function layoutOptions(): Record<string, boolean | string>;
 
 /** The names of every layout in layouts/ (main first). */
 export function layouts(): string[];
@@ -548,3 +586,31 @@ export interface FolderWatch extends Promise<string[]> {
   /** Resolves with [] and releases this call's watch. Safe to call again or after settlement. */
   cancel(): void;
 }
+
+
+/**
+ * What this copy shows: the dirs it watches one level deep each, and nothing else.
+ * The first dir is its root — the call fails when that one can't be watched (a
+ * network drive, a folder that went away), so the mod can fall back to a timer.
+ * The rest are the folders it has open and, for a files panel, its git dir (which
+ * may sit beside the worktree in a linked checkout). Pass the same list again and
+ * nothing changes; pass one more dir and only that watch is added. A dir that no
+ * longer exists is dropped from the set, not an error.
+ *
+ * Watching only what is shown is what keeps a build in `target/` or an npm install
+ * in `node_modules/` from waking the panel at all: those dirs are never watched.
+ *   watchDirs(id, [root, ...openFolders, gitDir]);
+ */
+export function watchDirs(id: string, dirs: string[]): void;
+
+/**
+ * Resolves with the shown dirs whose contents changed, spelled as `watchDirs` was
+ * given them (one level deep: a file changed in a dir reports that dir). Changes
+ * are batched briefly, and dirs that changed while nobody waited are returned at
+ * once. Rejects when `unwatch` (or the app) stops the set — end the loop there.
+ *   cx.spawn(async (cx) => { for (;;) { this.changed(await watchChanges(id)); cx.notify(); } });
+ */
+export function watchChanges(id: string): Promise<string[]>;
+
+/** Gives a shown set's OS watcher back: the copy stopped showing those dirs. */
+export function unwatch(id: string): void;
